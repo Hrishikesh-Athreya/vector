@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>CityEye • City History Lens</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+  <link href="https://fonts.googleapis.com/css2?family=Caveat&family=Cormorant+Garamond:wght@300&family=Fira+Code&family=Titillium+Web&display=swap" rel="stylesheet"/>
+
+  <style>
+    body { font-family: 'Inter', sans-serif; overflow: hidden; background-color: #000; }
+    .animate-spin-slow { animation: spin 2s linear infinite; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+    pre {
+      white-space: pre-wrap; word-wrap: break-word; background-color: rgba(255,255,255,0.6);
+      backdrop-filter: blur(10px) saturate(180%); border-radius: 15px; padding: 1.2rem 1.5rem; margin-top: 1.2rem;
+      font-family: 'Fira Code', monospace; font-size: 0.95rem; color: #1a202c;
+      border: 1px solid rgba(255,255,255,0.4); box-shadow: 0 5px 15px rgba(0,0,0,0.2), inset 0 0 0 1px rgba(255,255,255,0.1);
+      line-height: 1.4;
+    }
+
+    .ar-overlay {
+      position: fixed; top: 50%; right: 2vw; max-width: 90vw;
+      background-color: rgba(255,255,255,0.15); backdrop-filter: blur(18px) saturate(180%);
+      border-radius: 25px; padding: 1.5rem; box-shadow: 0 10px 40px rgba(0,0,0,0.3);
+      border: 1px solid rgba(255,255,255,0.2); color: #1a202c;
+      transform: translateY(-50%) translateX(80px) scale(0.98);
+      opacity: 0; transition: transform .6s cubic-bezier(.215,.61,.355,1), opacity .5s ease-out, width .5s cubic-bezier(.215,.61,.355,1);
+      z-index: 100;
+    }
+    .ar-overlay.active { transform: translateY(-50%) translateX(0) scale(1); opacity: 1; }
+    .ar-overlay.swept-up { transform: translateY(calc(-50% - 80px)) translateX(0) scale(.95); opacity: 0; }
+
+    #flash-overlay { position: fixed; inset: 0; background-color: white; opacity: 0; pointer-events: none; z-index: 999; }
+    .flash-effect { animation: captureFlash 400ms ease-out; }
+    @keyframes captureFlash { 0%{opacity:0;} 50%{opacity:.7;} 100%{opacity:0;} }
+
+    .ar-overlay.ar-overlay-talking { min-height: 0; display:flex; align-items:center; justify-content:center; }
+    .ar-overlay.ar-overlay-talking .text-sm { font-size: 1.1rem; font-weight: 500; color: rgba(26,32,44,0.8); }
+    .text-sm { transition: opacity .4s ease-out, transform .4s ease-out; transform: translateY(0); }
+    .content-hidden { opacity: 0; transform: translateY(10px); }
+
+    .ar-status-indicator {
+      position: fixed; bottom: 5vh; left: 50%; transform: translateX(-50%);
+      display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-width: 220px;
+      background-color: rgba(0,0,0,0.4); backdrop-filter: blur(10px);
+      padding: .75rem 1.25rem; border-radius: 9999px; border: 1px solid rgba(255,255,255,0.3);
+      color: #f0f0f0; font-size: .95rem; font-weight: 500; box-shadow: 0 4px 15px rgba(0,0,0,.3); z-index: 90;
+    }
+
+    .ar-header { position: fixed; top: 3vh; left: 50%; transform: translateX(-50%); z-index: 10; text-align:center; }
+    .visor-title { font-family: 'Titillium Web', sans-serif; font-weight: 400; font-size: 2.5rem; color: rgba(255,255,255,.95); letter-spacing: 2px; text-shadow: 2px 2px 8px rgba(0,0,0,.7); }
+    .visor-subtitle { font-family: 'Cormorant Garamond', serif; font-weight: 300; font-size: 1rem; color: rgba(255,255,255,.8); display:block; text-shadow: 1px 1px 5px rgba(0,0,0,.7); }
+
+    .video-overlay { position:absolute; inset:0; width:100%; height:100%; background-color: rgba(0,0,0,.8);
+      display:flex; align-items:center; justify-content:center; color:#BBB; font-size:1.25rem; z-index:5; }
+  </style>
+</head>
+
+<body class="bg-black text-white">
+  <div class="relative w-screen h-screen overflow-hidden">
+    <video id="video" class="absolute inset-0 w-full h-full object-cover -z-10" autoplay playsinline></video>
+    <div id="video-off-overlay" class="video-overlay hidden"><p>Camera is Off</p></div>
+
+    <div id="flash-overlay"></div>
+
+    <h1 id="visor-header" class="ar-header">
+      <span class="visor-title">CityEye</span>
+      <span class="visor-subtitle">Say “tell me about this building”</span>
+    </h1>
+
+    <div id="status-indicator" class="ar-status-indicator">
+      <svg id="camera-toggle" xmlns="http://www.w3.org/2000/svg" width="24" height="24"
+           viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" class="cursor-pointer"></svg>
+
+      <div class="flex items-center gap-2">
+        <div id="mic-active-dot" class="w-2.5 h-2.5 bg-green-500 rounded-full"></div>
+        <span id="status-text">Listening...</span>
+      </div>
+
+      <svg id="mic-toggle" xmlns="http://www.w3.org/2000/svg" width="24" height="24"
+           viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+           stroke-linecap="round" stroke-linejoin="round" class="cursor-pointer"></svg>
+    </div>
+  </div>
+
+  <script>
+    // ===== Config =====
+    const ANSWER_API_URL = 'http://localhost:8000/mentor';            // your backend
+    const TTS_API_URL     = 'http://localhost:8000/tts';   // optional TTS server
+    const ENABLE_TTS = true;                                          // leave true; will fall back to browser TTS
+    const SELECTED_VOICE = "en-US-Studio-O";
+
+    // Voice trigger phrases (no buttons)
+    const CAPTURE_PHRASES = [
+      'tell me about this building',
+      'what building is this',
+      'what is this building',
+      'tell me about this place'
+    ];
+    let lastVoiceTriggerAt = 0;
+    const VOICE_COOLDOWN_MS = 2500;
+    function maybeVoiceTriggerCapture() {
+      const now = Date.now();
+      if (now - lastVoiceTriggerAt < VOICE_COOLDOWN_MS) return;
+      lastVoiceTriggerAt = now;
+      handleTrigger(); // spinner + capture + upload + render + TTS
+    }
+
+    // ===== Elements =====
+    const video = document.getElementById('video');
+    const statusText = document.getElementById('status-text');
+    const micActiveDot = document.getElementById('mic-active-dot');
+    const videoOffOverlay = document.getElementById('video-off-overlay');
+    const cameraToggle = document.getElementById('camera-toggle');
+    const micToggle = document.getElementById('mic-toggle');
+    const flashOverlay = document.getElementById('flash-overlay');
+
+    // ===== Icons =====
+    const ICONS = {
+      cameraOn: `<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle>`,
+      cameraOff:`<line x1="1" y1="1" x2="23" y2="23"></line><path d="M21 21H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h3m3-3h6l2 3h4a2 2 0 0 1 2 2v9.34m-7.72-2.06a4 4 0 1 1-5.56-5.56"></path>`,
+      micOn:    `<path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="22"></line>`,
+      micOff:   `<line x1="1" y1="1" x2="23" y2="23"></line><path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6"></path><path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23"></path><line x1="12" y1="19" x2="12" y2="22"></line>`
+    };
+
+    // ===== State =====
+    let isMuted = false, isVideoOff = false, stream, audio;
+
+    // ===== Browser TTS fallback =====
+    function speakWithBrowserTTS(text) {
+      return new Promise((resolve) => {
+        try {
+          const synth = window.speechSynthesis;
+          if (!synth) return resolve(); // no-op if unsupported
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.rate = 1.0;
+          utter.pitch = 1.0;
+          utter.onend = resolve;
+          utter.onerror = resolve;
+          synth.cancel();
+          synth.speak(utter);
+        } catch {
+          resolve();
+        }
+      });
+    }
+
+    // ===== Speech Recognition =====
+    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition;
+
+    function setupRecognition() {
+      if (!SpeechRecognition) { updateStatus(); return null; }
+      const rec = new SpeechRecognition();
+      rec.continuous = true; rec.interimResults = false; rec.lang = 'en-US';
+
+      rec.onresult = (event) => {
+        const transcript = event.results[event.results.length - 1][0].transcript.trim().toLowerCase();
+        console.log('Heard:', transcript);
+
+        // Optional legacy triggers
+        const tutorTriggers = ['hey city eye', 'help', 'next', 'go on', 'building'];
+        if (tutorTriggers.some(p => transcript.includes(p))) {
+          handleTrigger();
+          return;
+        }
+
+        // Voice-only capture triggers
+        if (CAPTURE_PHRASES.some(p => transcript.includes(p))) {
+          statusText.textContent = "Heard you — capturing…";
+          maybeVoiceTriggerCapture();
+        }
+      };
+
+      rec.onerror = (e) => { if (e.error !== 'no-speech' && e.error !== 'aborted') console.error('Speech error:', e.error); };
+      rec.onend = () => { if (!isMuted && !isVideoOff) { try { recognition.start(); } catch {} } };
+      return rec;
+    }
+    recognition = setupRecognition();
+
+    // ===== Camera =====
+    async function startCamera() {
+      try {
+        if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          video.srcObject = stream;
+          video.style.display = 'block';
+          videoOffOverlay.classList.add('hidden');
+          isVideoOff = false; cameraToggle.innerHTML = ICONS.cameraOn; startRecognition();
+        }
+      } catch (err) {
+        console.error("Error accessing camera:", err);
+        video.style.display = 'none'; videoOffOverlay.classList.remove('hidden');
+        isVideoOff = true; cameraToggle.innerHTML = ICONS.cameraOff; updateStatus();
+      }
+    }
+    function stopCamera() { if (stream) stream.getTracks().forEach(t => t.stop()); video.srcObject = null; videoOffOverlay.classList.remove('hidden'); isVideoOff = true; cameraToggle.innerHTML = ICONS.cameraOff; stopRecognition(); updateStatus(); }
+    function startRecognition() { if (recognition && !isMuted && !isVideoOff) { try { recognition.start(); } catch {} } updateStatus(); }
+    function stopRecognition() { if (recognition) recognition.stop(); }
+
+    // ===== TTS (backend, with browser fallback) =====
+    async function playAudioResponse(text, onStart) {
+  try {
+    const response = await fetch(TTS_API_URL, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ text, voiceName: SELECTED_VOICE })
+    });
+
+    if (!response.ok) throw new Error(`Audio API Error: ${response.status}`);
+
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+
+    // If backend streams audio (your FastAPI snippet), play the blob
+    if (contentType.includes('audio') || contentType.includes('octet-stream')) {
+      if (onStart) onStart();
+      const blob = await response.blob(); // audio/mpeg
+      if (audio && !audio.paused) audio.pause();
+      const url = URL.createObjectURL(blob);
+      audio = new Audio(url);
+
+      stopRecognition();
+      try {
+        await new Promise((resolve, reject) => {
+          audio.onended = () => { resolve(); };
+          audio.onerror = (e) => { reject(e); };
+          audio.play().catch(reject);
+        });
+      } finally {
+        URL.revokeObjectURL(url);
+        startRecognition();
+      }
+      return;
+    }
+
+    // Otherwise, assume your old JSON shape { mimeType, audioContent }
+    const data = await response.json();
+    if (onStart) onStart();
+
+    const audioUrl = `data:${data.mimeType};base64,${data.audioContent}`;
+    if (audio && !audio.paused) audio.pause();
+    audio = new Audio(audioUrl);
+
+    stopRecognition();
+    await new Promise((resolve, reject) => {
+      audio.onended = () => { startRecognition(); resolve(); };
+      audio.onerror = (e) => { startRecognition(); reject(e); };
+      audio.play().catch((e) => { startRecognition(); reject(e); });
+    });
+  } catch (err) {
+    console.warn("Backend TTS unavailable, using browser TTS:", err);
+    if (onStart) onStart();
+    stopRecognition();
+    await speakWithBrowserTTS(text);
+    startRecognition();
+  }
+}
+
+    // ===== UI helpers =====
+    function setStatus(mode){
+      if(mode==='camera-off'){statusText.textContent="Camera Off";micActiveDot.className='w-2.5 h-2.5 bg-red-500 rounded-full';}
+      else if(mode==='muted'){statusText.textContent="Unmute";micActiveDot.className='w-2.5 h-2.5 bg-yellow-500 rounded-full';}
+      else if(mode==='thinking'){statusText.textContent="Thinking...";micActiveDot.className='w-2.5 h-2.5 bg-blue-500 rounded-full';}
+      else if(mode==='talking'){statusText.textContent="Talking...";micActiveDot.className='w-2.5 h-2.5 bg-blue-500 rounded-full';}
+      else {statusText.textContent="Listening...";micActiveDot.className='w-2.5 h-2.5 bg-green-500 rounded-full';}
+    }
+    function updateStatus(){ if(isVideoOff) setStatus('camera-off'); else if(isMuted) setStatus('muted'); else setStatus('listening'); }
+    function flashScreen(){ flashOverlay.classList.add('flash-effect'); setTimeout(()=>flashOverlay.classList.remove('flash-effect'),400); }
+    function spinnerHTML(){ return `<div class="flex items-center space-x-2">
+      <svg class="animate-spin-slow h-5 w-5 text-gray-700" viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none" opacity="0.25"></circle>
+        <path d="M22 12a10 10 0 0 0-10-10" fill="currentColor" opacity="0.75"></path>
+      </svg><span class="text-gray-700">CityEye is thinking...</span></div>`; }
+    function escapeHTML(str){return str.replace(/[&<>"']/g,(m)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));}
+
+    // ===== Base64 capture & upload =====
+    function captureCurrentFrameAsBase64(mime='image/jpeg', quality=0.9){
+      const w=video.videoWidth||video.clientWidth||640, h=video.videoHeight||video.clientHeight||480;
+      if(!w||!h) throw new Error("No video frame available");
+      const canvas=document.createElement('canvas'); canvas.width=w; canvas.height=h;
+      const ctx=canvas.getContext('2d'); ctx.drawImage(video,0,0,w,h);
+      return canvas.toDataURL(mime, quality); // "data:image/jpeg;base64,...."
+    }
+    async function uploadScreenshotForAnswerBase64() {
+  const dataURL = captureCurrentFrameAsBase64('image/png'); // keep FULL data URL (starts with "data:")
+  const res = await fetch(ANSWER_API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ image_base64: dataURL, purpose: 'Vision' })
+  });
+
+  const ct = res.headers.get('content-type') || '';
+  if (!res.ok) {
+    let details = '';
+    try { details = await res.text(); } catch {}
+    throw new Error(`Answer API Error: ${res.status}${details ? ' • ' + details : ''}`);
+  }
+
+  if (ct.includes('application/json')) {
+    const json = await res.json(); // expects { response: "..." }
+    return { answer: typeof json?.response === 'string' ? json.response : '' };
+  }
+  return { answer: await res.text() || '' };
+}
+
+    // ===== Render helpers =====
+    function buildDisplayHTMLFromPayload(payload){
+      if(typeof payload==='string'){
+        const safe=escapeHTML(payload).replace(/\n/g,'<br/>');
+        return `<div class="text-gray-700 text-xs mb-2">CityEye</div><strong class="text-lg text-black">Answer</strong><p class="mt-2">${safe}</p>`;
+      }
+      if(payload && typeof payload.displayText==='string' && payload.displayText.trim()) return payload.displayText;
+      if(payload && typeof payload.html==='string' && payload.html.trim()) return payload.html;
+      const txt=(payload && typeof payload.answer==='string')?payload.answer.trim():'';
+      const safe=txt?escapeHTML(txt).replace(/\n/g,'<br/>'):'No answer returned.';
+      return `<div class="text-gray-700 text-xs mb-2">CityEye</div><strong class="text-lg text-black">Answer</strong><p class="mt-2">${safe}</p>`;
+    }
+
+    // ===== Main voice-trigger flow =====
+    async function handleTrigger(){
+      flashScreen();
+      // sweep old bubble
+      const old=document.querySelector('.ar-overlay.active');
+      if(old){ old.classList.remove('active'); old.classList.add('swept-up'); setTimeout(()=>old.remove(),500); }
+
+      // spinner bubble
+      const bubble=document.createElement('div'); bubble.className='ar-overlay'; bubble.style.width='380px';
+      const content=document.createElement('div'); content.className='text-sm'; content.innerHTML=spinnerHTML();
+      bubble.appendChild(content); document.body.appendChild(bubble);
+      setTimeout(()=>bubble.classList.add('active'),50);
+      setStatus('thinking');
+
+      try{
+        if(isVideoOff || !video.srcObject) throw new Error("Camera is off — can't capture.");
+
+        // capture & upload
+        const payload=await uploadScreenshotForAnswerBase64();
+
+        // build UI + choose speech text: prefer speechText, else answer
+        const displayHTML=buildDisplayHTMLFromPayload(payload);
+        const speechCandidate = (payload && typeof payload.speechText==='string' && payload.speechText.trim())
+          ? payload.speechText
+          : (payload && typeof payload.answer==='string' && payload.answer.trim())
+            ? payload.answer
+            : '';
+
+        const showFinal=()=>{ content.classList.add('content-hidden'); setTimeout(()=>{ content.innerHTML=displayHTML; content.classList.remove('content-hidden'); },400); };
+
+        if(ENABLE_TTS && speechCandidate){
+          await playAudioResponse(speechCandidate, ()=>{ setStatus('talking'); showFinal(); })
+            .catch(()=>{ showFinal(); updateStatus(); });
+        } else {
+          showFinal(); updateStatus();
+        }
+
+        // auto-dismiss after 30s; click to dismiss early
+        const t=setTimeout(()=>{ bubble.classList.remove('active'); setTimeout(()=>bubble.remove(),500); }, 30000);
+        bubble.addEventListener('click', ()=>{ clearTimeout(t); bubble.classList.remove('active'); setTimeout(()=>bubble.remove(),500); });
+
+      }catch(err){
+        console.error(err);
+        content.innerHTML=`<p class="text-red-600 font-semibold">Error: ${escapeHTML(err.message)}</p>`;
+        setTimeout(()=>{ bubble.classList.remove('active'); setTimeout(()=>bubble.remove(),500); }, 10000);
+        updateStatus();
+      }
+    }
+
+    // ===== Controls =====
+    cameraToggle.addEventListener('click', ()=>{ if(isVideoOff){ startCamera(); } else { stopCamera(); } });
+    micToggle.addEventListener('click', ()=>{ isMuted=!isMuted; if(isMuted){ micToggle.innerHTML=ICONS.micOff; stopRecognition(); updateStatus(); } else { micToggle.innerHTML=ICONS.micOn; startRecognition(); } });
+
+    // ===== Boot =====
+    function initialize(){ cameraToggle.innerHTML=ICONS.cameraOn; micToggle.innerHTML=ICONS.micOn; startCamera(); }
+    recognition = setupRecognition();
+    initialize();
+  </script>
+</body>
+</html>
